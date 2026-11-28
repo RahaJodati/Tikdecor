@@ -1,0 +1,16 @@
+// Optional true 3D material inspection. Never loaded until the visitor requests it.
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {DRACOLoader} from 'three/addons/loaders/DRACOLoader.js';
+import {KTX2Loader} from 'three/addons/loaders/KTX2Loader.js';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+const lib='https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/';
+export async function mountMaterialViewer(host,model,{low=false,reduced=false,decoderBase=lib}={}){
+ const renderer=new THREE.WebGLRenderer({antialias:!low,alpha:false,powerPreference:'low-power'});renderer.setPixelRatio(Math.min(devicePixelRatio,low?1:1.5));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;host.replaceChildren(renderer.domElement);
+ const scene=new THREE.Scene();scene.background=new THREE.Color('#101b32');const camera=new THREE.PerspectiveCamera(35,1,.01,100);const pmrem=new THREE.PMREMGenerator(renderer);const room=new RoomEnvironment();const env=pmrem.fromScene(room,.04);scene.environment=env.texture;room.dispose();pmrem.dispose();
+ const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=!reduced;controls.enablePan=false;controls.autoRotate=false;
+ const draco=new DRACOLoader().setDecoderPath(decoderBase+'draco/gltf/');draco.setWorkerLimit(2);const ktx=new KTX2Loader().setTranscoderPath(decoderBase+'basis/').detectSupport(renderer);ktx.setWorkerLimit(2);const loader=new GLTFLoader().setDRACOLoader(draco).setKTX2Loader(ktx);
+ let raf=0,disposed=false,ro;const dispose=()=>{if(disposed)return;disposed=true;cancelAnimationFrame(raf);ro?.disconnect();controls.dispose();const textures=new Set();scene.traverse(o=>{o.geometry?.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];for(const m of mats){if(!m)continue;for(const v of Object.values(m))if(v?.isTexture)textures.add(v);m.dispose();}});textures.forEach(t=>t.dispose());env.dispose();draco.dispose();ktx.dispose();renderer.dispose();renderer.forceContextLoss();renderer.domElement.remove();};
+ try{const gltf=await loader.loadAsync(model);scene.add(gltf.scene);const box=new THREE.Box3().setFromObject(gltf.scene),center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());const radius=Math.max(size.x,size.y,size.z,.1);controls.target.copy(center);camera.position.copy(center).add(new THREE.Vector3(radius*1.6,radius*1.1,radius*1.8));camera.near=radius/1000;camera.far=radius*100;controls.minDistance=radius*.6;controls.maxDistance=radius*5;camera.updateProjectionMatrix();controls.update();const draw=()=>{if(disposed)return;controls.update();renderer.render(scene,camera);};const resize=()=>{if(disposed)return;const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();draw();};ro=new ResizeObserver(resize);ro.observe(host);resize();if(reduced)controls.addEventListener('change',()=>renderer.render(scene,camera));else{const loop=()=>{if(disposed)return;if(!document.hidden)draw();raf=requestAnimationFrame(loop);};loop();}return{dispose};}catch(e){dispose();throw e;}
+}
